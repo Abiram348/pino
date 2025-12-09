@@ -1,7 +1,7 @@
 'use client'
 
 import { motion } from 'framer-motion'
-import { TrendingUpIcon, TrendingDownIcon } from '@heroicons/react/24/outline'
+import { ArrowTrendingUpIcon, ArrowTrendingDownIcon } from '@heroicons/react/24/outline'
 
 interface MarketData {
   indices: Array<{
@@ -79,9 +79,9 @@ export function MarketOverview({ data }: MarketOverviewProps) {
                   change.isPositive ? 'text-success-600' : 'text-danger-600'
                 }`}>
                   {change.isPositive ? (
-                    <TrendingUpIcon className="w-4 h-4" />
+                    <ArrowTrendingUpIcon className="w-4 h-4" />
                   ) : (
-                    <TrendingDownIcon className="w-4 h-4" />
+                    <ArrowTrendingDownIcon className="w-4 h-4" />
                   )}
                   <span>{change.value}</span>
                 </div>
@@ -118,9 +118,9 @@ export function MarketOverview({ data }: MarketOverviewProps) {
                   change.isPositive ? 'text-success-600' : 'text-danger-600'
                 }`}>
                   {change.isPositive ? (
-                    <TrendingUpIcon className="w-4 h-4" />
+                    <ArrowTrendingUpIcon className="w-4 h-4" />
                   ) : (
-                    <TrendingDownIcon className="w-4 h-4" />
+                    <ArrowTrendingDownIcon className="w-4 h-4" />
                   )}
                   <span>{change.value}</span>
                 </div>

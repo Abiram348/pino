@@ -9,7 +9,7 @@ import {
   DocumentTextIcon,
   CpuChipIcon,
   BuildingOffice2Icon,
-  TrendingUpIcon,
+  ArrowTrendingUpIcon,
   GlobeAltIcon,
   LightBulbIcon
 } from '@heroicons/react/24/outline'
@@ -28,13 +28,30 @@ export default function HomePage() {
     // Fetch market overview data
     const fetchMarketData = async () => {
       try {
-        const response = await fetch('/api/markets/overview')
+        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'
+        const response = await fetch(`${apiUrl}/api/markets/overview`)
         const data = await response.json()
         if (data.success) {
           setMarketData(data.data)
         }
       } catch (error) {
         console.error('Error fetching market data:', error)
+        // Set mock data if API fails
+        setMarketData({
+          indices: [
+            { symbol: '^GSPC', name: 'S&P 500', exchange: 'NYSE', price: 4750.25, change: 15.45, changePercent: 0.33 },
+            { symbol: '^DJI', name: 'Dow Jones', exchange: 'NYSE', price: 37500.80, change: 125.30, changePercent: 0.34 },
+            { symbol: '^IXIC', name: 'NASDAQ', exchange: 'NASDAQ', price: 14850.60, change: -45.20, changePercent: -0.30 },
+            { symbol: '^NSEI', name: 'Nifty 50', exchange: 'NSE', price: 21500.40, change: 125.80, changePercent: 0.59 }
+          ],
+          popularStocks: [
+            { symbol: 'AAPL', name: 'Apple Inc.', price: 150.25, change: 2.45, changePercent: 1.65 },
+            { symbol: 'GOOGL', name: 'Alphabet Inc.', price: 2800.50, change: -15.30, changePercent: -0.54 },
+            { symbol: 'MSFT', name: 'Microsoft Corp.', price: 420.75, change: 8.45, changePercent: 2.05 },
+            { symbol: 'TSLA', name: 'Tesla Inc.', price: 180.40, change: -8.60, changePercent: -4.55 }
+          ],
+          lastUpdated: new Date().toISOString()
+        })
       }
     }
 
@@ -67,7 +84,7 @@ export default function HomePage() {
       color: 'primary'
     },
     {
-      icon: TrendingUpIcon,
+      icon: ArrowTrendingUpIcon,
       title: 'Discovery Engine',
       description: 'AI-powered stock discovery and screening based on your investment criteria.',
       color: 'success'
@@ -250,10 +267,10 @@ export default function HomePage() {
                 Get Started Free
               </button>
               <button
-                onClick={() => router.push('/demo')}
+                onClick={() => router.push('/auth/login')}
                 className="btn btn-lg btn-outline border-white text-white hover:bg-white hover:text-primary-600"
               >
-                View Demo
+                Sign In
               </button>
             </div>
           </motion.div>

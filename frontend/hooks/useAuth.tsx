@@ -92,7 +92,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error(data.error?.message || 'Login failed')
       }
     } catch (error: any) {
-      toast.error(error.message || 'Login failed')
+      if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+        toast.error('Cannot connect to server. Please make sure the backend is running.')
+      } else {
+        toast.error(error.message || 'Login failed')
+      }
       throw error
     }
   }
@@ -118,7 +122,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw new Error(data.error?.message || 'Registration failed')
       }
     } catch (error: any) {
-      toast.error(error.message || 'Registration failed')
+      if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+        toast.error('Cannot connect to server. Please make sure the backend is running.')
+      } else {
+        toast.error(error.message || 'Registration failed')
+      }
       throw error
     }
   }

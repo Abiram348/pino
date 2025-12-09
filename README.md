@@ -7,7 +7,7 @@ A comprehensive AI-powered stock research and analysis platform for US and India
 ### Core Features
 - **Real-time Market Data**: Live tracking of 10,000+ companies from NYSE, NASDAQ, NSE, and BSE
 - **AI Document Analysis**: Process and analyze 100K+ financial documents
-- **Smart Search**: Natural language queries with company prefixes (@AAPL, @RELIANCE)
+- **Smart Search**: Natural language queries with company prefixes (#AAPL, #RELIANCE)
 - **Portfolio Analytics**: Advanced portfolio analysis and optimization
 - **Discovery Engine**: AI-powered stock discovery and screening
 - **Timeline Analysis**: Historical trends and performance analysis

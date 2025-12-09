@@ -44,11 +44,11 @@ export interface CompanyInfo {
 
 export class MarketDataService {
   private prisma: PrismaClient;
-  private redis: RedisClientType;
+  private redis: RedisClientType<any>;
   private alphaVantage: AlphavantageAPI;
   private cacheTimeout = 300; // 5 minutes
 
-  constructor(prisma: PrismaClient, redis: RedisClientType) {
+  constructor(prisma: PrismaClient, redis: RedisClientType<any>) {
     this.prisma = prisma;
     this.redis = redis;
     this.alphaVantage = new AlphavantageAPI({

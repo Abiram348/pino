@@ -8,7 +8,7 @@ import { createServer } from 'http';
 import { Server } from 'socket.io';
 import rateLimit from 'express-rate-limit';
 import { PrismaClient } from '@prisma/client';
-import { createClient } from 'redis';
+import { createClient, RedisClientType } from 'redis';
 import Bull from 'bull';
 
 // Import routes
@@ -31,6 +31,17 @@ import { DocumentService } from './services/DocumentService';
 // Load environment variables
 dotenv.config();
 
+// Validate critical environment variables
+if (!process.env.DATABASE_URL) {
+  console.warn('⚠️  DATABASE_URL not set. Using default or will fail on connection.');
+}
+if (!process.env.REDIS_URL) {
+  console.warn('⚠️  REDIS_URL not set. Using default redis://localhost:6379');
+}
+if (!process.env.JWT_SECRET) {
+  console.warn('⚠️  JWT_SECRET not set. Authentication will fail!');
+}
+
 const app = express();
 const server = createServer(app);
 const io = new Server(server, {
@@ -42,7 +53,18 @@ const io = new Server(server, {
 
 // Initialize services
 const prisma = new PrismaClient();
-const redisClient = createClient({ url: process.env.REDIS_URL });
+const redisClient = createClient({ 
+  url: process.env.REDIS_URL || 'redis://localhost:6379',
+  socket: {
+    reconnectStrategy: (retries) => {
+      if (retries > 10) {
+        console.error('❌ Redis reconnection failed after 10 attempts');
+        return new Error('Redis connection failed');
+      }
+      return Math.min(retries * 100, 3000);
+    }
+  }
+}) as RedisClientType<any>;
 const marketQueue = new Bull('market data', process.env.REDIS_URL || 'redis://localhost:6379');
 
 // Rate limiting
@@ -151,11 +173,24 @@ const PORT = process.env.PORT || 3001;
 // Start server
 const startServer = async () => {
   try {
-    await redisClient.connect();
-    console.log('Connected to Redis');
+    // Connect to Redis with error handling
+    try {
+      await redisClient.connect();
+      console.log('✅ Connected to Redis');
+    } catch (redisError: any) {
+      console.error('❌ Failed to connect to Redis:', redisError.message);
+      console.warn('⚠️  Continuing without Redis cache. Some features may be limited.');
+    }
     
-    await prisma.$connect();
-    console.log('Connected to PostgreSQL');
+    // Connect to PostgreSQL with error handling
+    try {
+      await prisma.$connect();
+      console.log('✅ Connected to PostgreSQL');
+    } catch (dbError: any) {
+      console.error('❌ Failed to connect to PostgreSQL:', dbError.message);
+      console.error('💡 Make sure PostgreSQL is running and DATABASE_URL is correct');
+      throw dbError; // Database is critical, so we should exit
+    }
     
     server.listen(PORT, () => {
       console.log(`🚀 Fino Backend Server running on port ${PORT}`);
@@ -163,8 +198,9 @@ const startServer = async () => {
       console.log(`🤖 AI service initialized`);
       console.log(`📄 Document service initialized`);
     });
-  } catch (error) {
-    console.error('Failed to start server:', error);
+  } catch (error: any) {
+    console.error('❌ Failed to start server:', error.message);
+    console.error('Stack:', error.stack);
     process.exit(1);
   }
 };

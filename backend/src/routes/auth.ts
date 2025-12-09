@@ -1,6 +1,7 @@
-import express from 'express';
+import express, { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
+import type { StringValue } from 'ms';
 import Joi from 'joi';
 import { PrismaClient } from '@prisma/client';
 import { asyncHandler, createError } from '../middleware/errorHandler';
@@ -71,10 +72,18 @@ router.post('/register', asyncHandler(async (req, res) => {
   });
 
   // Generate JWT token
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw createError('JWT_SECRET is not configured', 500);
+  }
+  const expiresInValue: StringValue | number = (process.env.JWT_EXPIRES_IN || '7d') as StringValue;
+  const signOptions: SignOptions = {
+    expiresIn: expiresInValue
+  };
   const token = jwt.sign(
     { userId: user.id, email: user.email },
-    process.env.JWT_SECRET!,
-    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    jwtSecret,
+    signOptions
   );
 
   res.status(201).json({
@@ -118,10 +127,18 @@ router.post('/login', asyncHandler(async (req, res) => {
   }
 
   // Generate JWT token
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    throw createError('JWT_SECRET is not configured', 500);
+  }
+  const expiresInValue: StringValue | number = (process.env.JWT_EXPIRES_IN || '7d') as StringValue;
+  const signOptions: SignOptions = {
+    expiresIn: expiresInValue
+  };
   const token = jwt.sign(
     { userId: user.id, email: user.email },
-    process.env.JWT_SECRET!,
-    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    jwtSecret,
+    signOptions
   );
 
   // Remove password from response
@@ -308,10 +325,18 @@ router.post('/refresh', asyncHandler(async (req, res) => {
     }
 
     // Generate new token
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      throw createError('JWT_SECRET is not configured', 500);
+    }
+    const expiresInValue: StringValue | number = (process.env.JWT_EXPIRES_IN || '7d') as StringValue;
+    const signOptions: SignOptions = {
+      expiresIn: expiresInValue
+    };
     const newToken = jwt.sign(
       { userId: user.id, email: user.email },
-      process.env.JWT_SECRET!,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+      jwtSecret,
+      signOptions
     );
 
     res.json({
