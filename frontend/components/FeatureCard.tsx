@@ -1,47 +1,38 @@
-'use client'
+import { ElementType } from 'react'
 
-import { motion } from 'framer-motion'
-import { ComponentType } from 'react'
-
-interface Feature {
-  icon: ComponentType<{ className?: string }>
-  title: string
-  description: string
-  color: 'primary' | 'secondary' | 'success' | 'danger'
+interface FeatureProps {
+  feature: {
+    title: string;
+    description: string;
+    icon: ElementType;
+    // Matching the colors used in your HomePage array
+    color: 'primary' | 'success' | 'secondary';
+  }
 }
 
-interface FeatureCardProps {
-  feature: Feature
-}
-
-export function FeatureCard({ feature }: FeatureCardProps) {
-  const { icon: Icon, title, description, color } = feature
-
-  const colorClasses = {
-    primary: 'bg-primary-50 text-primary-600 border-primary-200',
-    secondary: 'bg-secondary-50 text-secondary-600 border-secondary-200',
-    success: 'bg-success-50 text-success-600 border-success-200',
-    danger: 'bg-danger-50 text-danger-600 border-danger-200'
+export function FeatureCard({ feature }: FeatureProps) {
+  const Icon = feature.icon
+  
+  // Define specific Tailwind colors for each variant to match the theme
+  const colors = {
+    primary: 'bg-indigo-50 text-indigo-600',   // Indigo for Primary
+    success: 'bg-emerald-50 text-emerald-600', // Emerald for Real-time/Success
+    secondary: 'bg-blue-50 text-blue-600'      // Blue for Secondary/Global
   }
 
+  const colorClass = colors[feature.color] || colors.primary
+
   return (
-    <motion.div
-      whileHover={{ y: -4 }}
-      className="card p-6 hover:shadow-md transition-all duration-300"
-    >
-      <div className="flex items-start space-x-4">
-        <div className={`flex-shrink-0 w-12 h-12 rounded-lg border-2 ${colorClasses[color]} flex items-center justify-center`}>
-          <Icon className="w-6 h-6" />
-        </div>
-        <div className="flex-1">
-          <h3 className="text-lg font-semibold text-gray-900 mb-2">
-            {title}
-          </h3>
-          <p className="text-gray-600 leading-relaxed">
-            {description}
-          </p>
-        </div>
+    <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-100 h-full flex flex-col items-start hover:shadow-md hover:border-indigo-100 transition-all duration-300">
+      <div className={`p-4 rounded-xl ${colorClass} mb-6`}>
+        <Icon className="w-8 h-8" />
       </div>
-    </motion.div>
+      <h3 className="text-xl font-bold text-slate-900 mb-3">
+        {feature.title}
+      </h3>
+      <p className="text-slate-600 leading-relaxed">
+        {feature.description}
+      </p>
+    </div>
   )
 }

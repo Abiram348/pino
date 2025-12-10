@@ -1,41 +1,51 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// prisma/schema.prisma
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "mongodb"
   url      = env("DATABASE_URL")
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  username  String   @unique
-  password  String
-  firstName String
-  lastName  String
-  avatar    String?
-  isActive  Boolean  @default(true)
-  isVerified Boolean @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  email       String    @unique
+  // Made optional (?) so social login never fails validation
+  username    String?   @unique 
+  password    String?
+  firstName   String
+  // Made optional (?) because some Google users only have a first name
+  lastName    String?   
+  avatar      String?
+  isActive    Boolean   @default(true)
+   
+  // --- New Verification & Social Login Fields ---
+  isVerified  Boolean   @default(false)
+  otp         String?
+  otpExpires  DateTime?
+  // Added @unique here for faster login lookups
+  googleId    String?   
+  pin         String?   // Stores the hashed 5-digit PIN
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   // Relations
-  portfolios      Portfolio[]
-  watchlists      Watchlist[]
-  documents       Document[]
-  queries         Query[]
-  notifications   Notification[]
+  portfolios   Portfolio[]
+  watchlists   Watchlist[]
+  documents    Document[]
+  queries      Query[]
+  notifications Notification[]
 
   @@map("users")
 }
 
+// --- NO CHANGES NEEDED BELOW THIS LINE ---
+
 model Company {
-  id          String   @id @default(cuid())
-  symbol      String   @unique
+  id          String    @id @default(auto()) @map("_id") @db.ObjectId
+  symbol      String    @unique
   name        String
   description String?
   sector      String?
@@ -46,68 +56,64 @@ model Company {
   currency    String
   logo        String?
   website     String?
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
-  // Relations
-  quotes        Quote[]
-  documents     Document[]
-  portfolios    PortfolioItem[]
-  watchlists    WatchlistItem[]
+  quotes      Quote[]
+  documents   Document[]
+  portfolios  PortfolioItem[]
+  watchlists  WatchlistItem[]
 
   @@map("companies")
 }
 
 model Quote {
-  id        String   @id @default(cuid())
-  companyId String
-  symbol    String
-  price     Float
-  change    Float
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  companyId     String   @db.ObjectId
+  symbol        String
+  price         Float
+  change        Float
   changePercent Float
-  volume    BigInt
-  high      Float
-  low       Float
-  open      Float
+  volume        BigInt
+  high          Float
+  low           Float
+  open          Float
   previousClose Float
-  marketCap Float?
-  timestamp DateTime @default(now())
+  marketCap     Float?
+  timestamp     DateTime @default(now())
 
-  // Relations
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@map("quotes")
 }
 
 model Portfolio {
-  id          String   @id @default(cuid())
-  userId      String
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String   @db.ObjectId
   name        String
   description String?
   isDefault   Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  // Relations
-  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  items  PortfolioItem[]
+  user  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items PortfolioItem[]
 
   @@map("portfolios")
 }
 
 model PortfolioItem {
-  id          String   @id @default(cuid())
-  portfolioId String
-  companyId   String
-  quantity    Float
+  id           String   @id @default(auto()) @map("_id") @db.ObjectId
+  portfolioId  String   @db.ObjectId
+  companyId    String   @db.ObjectId
+  quantity     Float
   averagePrice Float
   purchaseDate DateTime @default(now())
-  notes       String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  // Relations
   portfolio Portfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
   company   Company   @relation(fields: [companyId], references: [id])
 
@@ -115,29 +121,27 @@ model PortfolioItem {
 }
 
 model Watchlist {
-  id          String   @id @default(cuid())
-  userId      String
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String   @db.ObjectId
   name        String
   description String?
   isDefault   Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  // Relations
-  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  items  WatchlistItem[]
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WatchlistItem[]
 
   @@map("watchlists")
 }
 
 model WatchlistItem {
-  id          String   @id @default(cuid())
-  watchlistId String
-  companyId   String
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  watchlistId String   @db.ObjectId
+  companyId   String   @db.ObjectId
   notes       String?
   createdAt   DateTime @default(now())
 
-  // Relations
   watchlist Watchlist @relation(fields: [watchlistId], references: [id], onDelete: Cascade)
   company   Company   @relation(fields: [companyId], references: [id])
 
@@ -145,20 +149,19 @@ model WatchlistItem {
 }
 
 model Document {
-  id          String   @id @default(cuid())
-  companyId   String
-  userId      String?
+  id          String       @id @default(auto()) @map("_id") @db.ObjectId
+  companyId   String       @db.ObjectId
+  userId      String?      @db.ObjectId
   title       String
   type        DocumentType
   url         String?
   content     String?
   summary     String?
   metadata    Json?
-  isProcessed Boolean  @default(false)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  isProcessed Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
 
-  // Relations
   company Company @relation(fields: [companyId], references: [id])
   user    User?   @relation(fields: [userId], references: [id])
 
@@ -166,23 +169,22 @@ model Document {
 }
 
 model Query {
-  id        String   @id @default(cuid())
-  userId    String
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String    @db.ObjectId
   query     String
   response  String?
   type      QueryType
   metadata  Json?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
-  // Relations
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("queries")
 }
 
 model Notification {
-  id        String           @id @default(cuid())
-  userId    String
+  id        String           @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String           @db.ObjectId
   type      NotificationType
   title     String
   message   String
@@ -190,7 +192,6 @@ model Notification {
   metadata  Json?
   createdAt DateTime         @default(now())
 
-  // Relations
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("notifications")

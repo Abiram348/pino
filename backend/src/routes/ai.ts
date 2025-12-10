@@ -1,11 +1,11 @@
-import express from 'express';
+import express, { Request, Response } from 'express';
 import Joi from 'joi';
 import { asyncHandler, createError } from '../middleware/errorHandler';
 
 const router = express.Router();
 
 // Process natural language query
-router.post('/query', asyncHandler(async (req, res) => {
+router.post('/query', asyncHandler(async (req: Request, res: Response) => {
   const { query, context } = req.body;
 
   const schema = Joi.object({
@@ -23,15 +23,21 @@ router.post('/query', asyncHandler(async (req, res) => {
 
   // Store query in database
   const prisma = req.app.locals.prisma;
-  await prisma.query.create({
-    data: {
-      userId: req.user!.id,
-      query: value.query,
-      response: response.answer,
-      type: response.metadata?.queryType || 'GENERAL_QUERY',
-      metadata: response.metadata
-    }
-  });
+  
+  // FIX: Cast req to any to access user
+  const userId = (req as any).user?.id;
+  
+  if (userId) {
+    await prisma.query.create({
+      data: {
+        userId: userId,
+        query: value.query,
+        response: response.answer,
+        type: response.metadata?.queryType || 'GENERAL_QUERY',
+        metadata: response.metadata
+      }
+    });
+  }
 
   res.json({
     success: true,
@@ -40,7 +46,7 @@ router.post('/query', asyncHandler(async (req, res) => {
 }));
 
 // Analyze document
-router.post('/analyze-document', asyncHandler(async (req, res) => {
+router.post('/analyze-document', asyncHandler(async (req: Request, res: Response) => {
   const { content, documentType, metadata } = req.body;
 
   const schema = Joi.object({
@@ -64,7 +70,7 @@ router.post('/analyze-document', asyncHandler(async (req, res) => {
 }));
 
 // Get company summary
-router.get('/summarize/:symbol', asyncHandler(async (req, res) => {
+router.get('/summarize/:symbol', asyncHandler(async (req: Request, res: Response) => {
   const { symbol } = req.params;
 
   if (!symbol) {
@@ -91,7 +97,7 @@ router.get('/summarize/:symbol', asyncHandler(async (req, res) => {
 
   if (documents.length > 0) {
     // Convert to LangChain documents
-    const langchainDocs = documents.map(doc => ({
+    const langchainDocs = documents.map((doc: any) => ({
       pageContent: doc.content || '',
       metadata: { source: doc.title, type: doc.type }
     }));
@@ -116,7 +122,7 @@ router.get('/summarize/:symbol', asyncHandler(async (req, res) => {
 }));
 
 // Analyze portfolio
-router.post('/analyze-portfolio', asyncHandler(async (req, res) => {
+router.post('/analyze-portfolio', asyncHandler(async (req: Request, res: Response) => {
   const { portfolioData } = req.body;
 
   const schema = Joi.object({
@@ -138,7 +144,7 @@ router.post('/analyze-portfolio', asyncHandler(async (req, res) => {
 }));
 
 // Extract financial metrics from text
-router.post('/extract-metrics', asyncHandler(async (req, res) => {
+router.post('/extract-metrics', asyncHandler(async (req: Request, res: Response) => {
   const { text } = req.body;
 
   const schema = Joi.object({
@@ -160,7 +166,7 @@ router.post('/extract-metrics', asyncHandler(async (req, res) => {
 }));
 
 // Generate insights from data
-router.post('/generate-insights', asyncHandler(async (req, res) => {
+router.post('/generate-insights', asyncHandler(async (req: Request, res: Response) => {
   const { data } = req.body;
 
   const schema = Joi.object({
@@ -182,7 +188,7 @@ router.post('/generate-insights', asyncHandler(async (req, res) => {
 }));
 
 // Sentiment analysis
-router.post('/sentiment', asyncHandler(async (req, res) => {
+router.post('/sentiment', asyncHandler(async (req: Request, res: Response) => {
   const { text } = req.body;
 
   const schema = Joi.object({
@@ -204,7 +210,7 @@ router.post('/sentiment', asyncHandler(async (req, res) => {
 }));
 
 // Get AI model status
-router.get('/status', asyncHandler(async (req, res) => {
+router.get('/status', asyncHandler(async (req: Request, res: Response) => {
   const aiService = req.app.locals.aiService;
   
   // Check if AI service is properly initialized
@@ -222,8 +228,14 @@ router.get('/status', asyncHandler(async (req, res) => {
 }));
 
 // Get user's query history
-router.get('/history', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.get('/history', asyncHandler(async (req: Request, res: Response) => {
+  // FIX: Cast req to any to access user
+  const userId = (req as any).user?.id;
+  
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { limit = '20', offset = '0' } = req.query;
 
   const schema = Joi.object({

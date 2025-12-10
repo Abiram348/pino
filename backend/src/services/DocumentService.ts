@@ -1,107 +1,102 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, DocumentType } from '@prisma/client';
 import { AIService } from './AIService';
+import { RedisClientType } from 'redis';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
-import * as pdfParse from 'pdf-parse';
-import fs from 'fs/promises';
-import path from 'path';
 
-export interface DocumentMetadata {
+interface DocumentMetadata {
   title: string;
   type: string;
   source: string;
-  publishedDate?: Date;
-  author?: string;
-  companySymbol?: string;
+  companySymbol: string;
+  uploadedBy?: string;
+  fetchedBy?: string;
+  fileSize?: number;
+  mimeType?: string;
   url?: string;
-}
-
-export interface ProcessedDocument {
-  id: string;
-  content: string;
-  summary: string;
-  keyPoints: string[];
-  sentiment: string;
-  financialMetrics: Record<string, any>;
-  metadata: DocumentMetadata;
+  [key: string]: any; // Allow indexing for Prisma JSON compatibility
 }
 
 export class DocumentService {
   private prisma: PrismaClient;
   private aiService: AIService;
+  private redis: RedisClientType<any>;
 
-  constructor(prisma: PrismaClient, aiService: AIService) {
+  constructor(prisma: PrismaClient, aiService: AIService, redis: RedisClientType<any>) {
     this.prisma = prisma;
     this.aiService = aiService;
+    this.redis = redis;
   }
 
-  async fetchDocument(url: string, metadata: DocumentMetadata): Promise<ProcessedDocument | null> {
+  async processDocument(content: string, metadata: DocumentMetadata) {
     try {
-      let content = '';
-      const contentType = await this.detectContentType(url);
+      // 1. Find or create company
+      let company = await this.prisma.company.findUnique({
+        where: { symbol: metadata.companySymbol.toUpperCase() }
+      });
 
-      switch (contentType) {
-        case 'pdf':
-          content = await this.fetchPDFContent(url);
-          break;
-        case 'html':
-          content = await this.fetchHTMLContent(url);
-          break;
-        case 'text':
-          content = await this.fetchTextContent(url);
-          break;
-        default:
-          throw new Error(`Unsupported content type: ${contentType}`);
+      if (!company) {
+        // Create company record if it doesn't exist
+        company = await this.prisma.company.create({
+          data: {
+            symbol: metadata.companySymbol.toUpperCase(),
+            name: metadata.companySymbol.toUpperCase(), // Placeholder
+            exchange: 'Unknown',
+            country: 'Unknown',
+            currency: 'USD'
+          }
+        });
       }
 
-      if (!content) {
-        throw new Error('Failed to fetch document content');
-      }
-
-      return await this.processDocument(content, metadata);
-    } catch (error) {
-      console.error(`Error fetching document from ${url}:`, error);
-      return null;
-    }
-  }
-
-  async processDocument(content: string, metadata: DocumentMetadata): Promise<ProcessedDocument> {
-    try {
-      // Analyze document with AI
-      const analysis = await this.aiService.analyzeDocument(content, metadata.type);
+      // 2. Analyze document with AI
+      const analysisResult = await this.aiService.analyzeDocument(content, metadata.type);
       
-      // Extract financial metrics
-      const financialMetrics = await this.aiService.extractFinancialMetrics(content);
+      // Handle the case where analysis might be a string or object
+      // We assume it returns a string based on our new AIService
+      const summaryText = typeof analysisResult === 'string' ? analysisResult : JSON.stringify(analysisResult);
 
-      // Store in database
+      // 3. Store in database
       const document = await this.prisma.document.create({
         data: {
-          companyId: metadata.companySymbol ? await this.getCompanyId(metadata.companySymbol) : undefined,
           title: metadata.title,
           type: this.mapDocumentType(metadata.type),
-          url: metadata.url,
           content: content,
-          summary: analysis.summary,
-          metadata: metadata,
-          isProcessed: true
+          summary: summaryText, // Use the string directly
+          companyId: company.id,
+          userId: metadata.uploadedBy || metadata.fetchedBy,
+          isProcessed: true,
+          url: metadata.url,
+          metadata: metadata as any // Cast to any to satisfy Prisma InputJsonValue
         }
       });
 
-      // Add to vector store for AI queries
-      await this.aiService.addDocumentToVectorStore(content, {
-        ...metadata,
-        documentId: document.id,
-        companySymbol: metadata.companySymbol
-      });
+      // 4. Add to Vector Store (Manual Implementation since AIService might lack the helper)
+      try {
+        if (this.aiService.vectorStore) {
+          const { Document: LangChainDocument } = await import('@langchain/core/documents');
+          
+          await this.aiService.vectorStore.addDocuments([
+            new LangChainDocument({
+              pageContent: content,
+              metadata: {
+                documentId: document.id,
+                companySymbol: metadata.companySymbol,
+                type: metadata.type,
+                title: metadata.title
+              }
+            })
+          ]);
+        }
+      } catch (vectorError) {
+        console.warn('Failed to add document to vector store:', vectorError);
+        // Don't fail the whole process if vector storage fails
+      }
 
       return {
-        id: document.id,
-        content,
-        summary: analysis.summary,
-        keyPoints: analysis.keyPoints,
-        sentiment: analysis.sentiment,
-        financialMetrics,
-        metadata
+        ...document,
+        analysis: {
+          summary: summaryText
+        }
       };
     } catch (error) {
       console.error('Error processing document:', error);
@@ -109,156 +104,97 @@ export class DocumentService {
     }
   }
 
-  async fetchCompanyDocuments(companySymbol: string, limit: number = 50): Promise<ProcessedDocument[]> {
+  async fetchDocument(url: string, metadata: DocumentMetadata) {
     try {
-      // Fetch from multiple sources
-      const sources = [
-        this.fetchSECFilings(companySymbol),
-        this.fetchNewsArticles(companySymbol),
-        this.fetchResearchReports(companySymbol)
-      ];
+      const response = await axios.get(url);
+      const html = response.data;
+      const $ = cheerio.load(html);
+      
+      // Basic text extraction - remove scripts and styles
+      $('script').remove();
+      $('style').remove();
+      const content = $('body').text().replace(/\s+/g, ' ').trim();
 
-      const results = await Promise.allSettled(sources);
-      const documents: ProcessedDocument[] = [];
-
-      for (const result of results) {
-        if (result.status === 'fulfilled') {
-          documents.push(...result.value);
-        }
+      if (!content) {
+        throw new Error('Could not extract content from URL');
       }
 
-      return documents.slice(0, limit);
-    } catch (error) {
-      console.error(`Error fetching documents for ${companySymbol}:`, error);
-      return [];
-    }
-  }
-
-  private async fetchSECFilings(companySymbol: string): Promise<ProcessedDocument[]> {
-    try {
-      // This would integrate with SEC EDGAR API
-      // For now, returning empty array
-      return [];
-    } catch (error) {
-      console.error('Error fetching SEC filings:', error);
-      return [];
-    }
-  }
-
-  private async fetchNewsArticles(companySymbol: string): Promise<ProcessedDocument[]> {
-    try {
-      // This would integrate with news APIs like NewsAPI, Alpha Vantage News
-      // For now, returning empty array
-      return [];
-    } catch (error) {
-      console.error('Error fetching news articles:', error);
-      return [];
-    }
-  }
-
-  private async fetchResearchReports(companySymbol: string): Promise<ProcessedDocument[]> {
-    try {
-      // This would integrate with research report sources
-      // For now, returning empty array
-      return [];
-    } catch (error) {
-      console.error('Error fetching research reports:', error);
-      return [];
-    }
-  }
-
-  private async fetchPDFContent(url: string): Promise<string> {
-    try {
-      const response = await axios.get(url, {
-        responseType: 'arraybuffer',
-        timeout: 30000
+      return await this.processDocument(content, {
+        ...metadata,
+        fileSize: content.length,
+        mimeType: 'text/html'
       });
-
-      const buffer = Buffer.from(response.data);
-      const data = await pdfParse(buffer);
-      return data.text;
     } catch (error) {
-      console.error('Error fetching PDF content:', error);
+      console.error('Error fetching document:', error);
       throw error;
     }
   }
 
-  private async fetchHTMLContent(url: string): Promise<string> {
-    try {
-      const response = await axios.get(url, {
-        timeout: 30000,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; FinoBot/1.0)'
-        }
-      });
+  async getDocumentSummary(documentId: string) {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId }
+    });
 
-      const $ = cheerio.load(response.data);
-      
-      // Remove script and style elements
-      $('script, style, nav, footer, header').remove();
-      
-      // Extract main content
-      const content = $('main, article, .content, .post-content, .entry-content').text() ||
-                     $('body').text();
-
-      return content.trim();
-    } catch (error) {
-      console.error('Error fetching HTML content:', error);
-      throw error;
+    if (!document) {
+      throw new Error('Document not found');
     }
+
+    return document.summary;
   }
 
-  private async fetchTextContent(url: string): Promise<string> {
-    try {
-      const response = await axios.get(url, {
-        timeout: 30000
-      });
-      return response.data;
-    } catch (error) {
-      console.error('Error fetching text content:', error);
-      throw error;
-    }
-  }
-
-  private async detectContentType(url: string): Promise<string> {
-    try {
-      const response = await axios.head(url, { timeout: 10000 });
-      const contentType = response.headers['content-type'] || '';
-
-      if (contentType.includes('pdf')) {
-        return 'pdf';
-      } else if (contentType.includes('html')) {
-        return 'html';
-      } else if (contentType.includes('text')) {
-        return 'text';
-      } else {
-        // Try to detect from URL extension
-        const extension = path.extname(url).toLowerCase();
-        if (extension === '.pdf') return 'pdf';
-        if (extension === '.html' || extension === '.htm') return 'html';
-        if (extension === '.txt') return 'text';
-        return 'html'; // Default
+  async searchDocuments(query: string, filters?: any) {
+    // 1. Semantic search using vector store if available
+    if (this.aiService.vectorStore) {
+      try {
+        // Cast to any to bypass strict checks
+        const results = await (this.aiService.vectorStore as any).similaritySearch(query, 5);
+        
+        // Map back to DB documents if needed, or return relevant chunks
+        return results.map((doc: any) => ({
+          content: doc.pageContent,
+          metadata: doc.metadata,
+          score: 1.0 // Placeholder score
+        }));
+      } catch (err) {
+        console.warn('Vector search failed, falling back to database search', err);
       }
-    } catch (error) {
-      console.error('Error detecting content type:', error);
-      return 'html'; // Default fallback
     }
+
+    // 2. Fallback: Database text search
+    const where: any = {
+      content: { contains: query, mode: 'insensitive' }
+    };
+
+    if (filters?.companySymbol) {
+      where.company = { symbol: filters.companySymbol };
+    }
+
+    return await this.prisma.document.findMany({
+      where,
+      take: 10,
+      include: { company: true }
+    });
   }
 
-  private async getCompanyId(symbol: string): Promise<string | null> {
-    try {
-      const company = await this.prisma.company.findUnique({
-        where: { symbol: symbol.toUpperCase() }
-      });
-      return company?.id || null;
-    } catch (error) {
-      console.error('Error getting company ID:', error);
-      return null;
-    }
+  async deleteDocument(id: string) {
+    await this.prisma.document.delete({
+      where: { id }
+    });
   }
 
-  private mapDocumentType(type: string): any {
-    const typeMap: Record<string, any> = {
+  async getDocumentStats() {
+    const totalDocs = await this.prisma.document.count();
+    const processedDocs = await this.prisma.document.count({ where: { isProcessed: true } });
+    
+    return {
+      totalDocuments: totalDocs,
+      processedDocuments: processedDocs,
+      processingRate: totalDocs > 0 ? (processedDocs / totalDocs) * 100 : 0
+    };
+  }
+
+  private mapDocumentType(type: string): DocumentType {
+    const map: Record<string, DocumentType> = {
       'annual-report': 'ANNUAL_REPORT',
       'quarterly-report': 'QUARTERLY_REPORT',
       'presentation': 'PRESENTATION',
@@ -268,157 +204,6 @@ export class DocumentService {
       'filing': 'FILING'
     };
 
-    return typeMap[type.toLowerCase()] || 'OTHER';
-  }
-
-  async searchDocuments(query: string, filters?: {
-    companySymbol?: string;
-    documentType?: string;
-    dateRange?: { start: Date; end: Date };
-    limit?: number;
-  }): Promise<ProcessedDocument[]> {
-    try {
-      const whereClause: any = {
-        isProcessed: true
-      };
-
-      if (filters?.companySymbol) {
-        const company = await this.prisma.company.findUnique({
-          where: { symbol: filters.companySymbol.toUpperCase() }
-        });
-        if (company) {
-          whereClause.companyId = company.id;
-        }
-      }
-
-      if (filters?.documentType) {
-        whereClause.type = filters.documentType;
-      }
-
-      if (filters?.dateRange) {
-        whereClause.createdAt = {
-          gte: filters.dateRange.start,
-          lte: filters.dateRange.end
-        };
-      }
-
-      const documents = await this.prisma.document.findMany({
-        where: whereClause,
-        take: filters?.limit || 20,
-        orderBy: { createdAt: 'desc' }
-      });
-
-      return documents.map(doc => ({
-        id: doc.id,
-        content: doc.content || '',
-        summary: doc.summary || '',
-        keyPoints: [], // Would be extracted from metadata
-        sentiment: 'neutral',
-        financialMetrics: {},
-        metadata: {
-          title: doc.title,
-          type: doc.type,
-          source: 'database',
-          publishedDate: doc.createdAt,
-          companySymbol: filters?.companySymbol
-        }
-      }));
-    } catch (error) {
-      console.error('Error searching documents:', error);
-      return [];
-    }
-  }
-
-  async getDocumentSummary(documentId: string): Promise<string> {
-    try {
-      const document = await this.prisma.document.findUnique({
-        where: { id: documentId }
-      });
-
-      if (!document) {
-        throw new Error('Document not found');
-      }
-
-      if (document.summary) {
-        return document.summary;
-      }
-
-      // Generate summary if not available
-      const summary = await this.aiService.analyzeDocument(
-        document.content || '',
-        document.type
-      );
-
-      // Update document with summary
-      await this.prisma.document.update({
-        where: { id: documentId },
-        data: { summary: summary.summary }
-      });
-
-      return summary.summary;
-    } catch (error) {
-      console.error('Error getting document summary:', error);
-      throw error;
-    }
-  }
-
-  async deleteDocument(documentId: string): Promise<void> {
-    try {
-      await this.prisma.document.delete({
-        where: { id: documentId }
-      });
-    } catch (error) {
-      console.error('Error deleting document:', error);
-      throw error;
-    }
-  }
-
-  async getDocumentStats(): Promise<{
-    totalDocuments: number;
-    documentsByType: Record<string, number>;
-    documentsByCompany: Record<string, number>;
-    recentDocuments: number;
-  }> {
-    try {
-      const [
-        totalDocuments,
-        documentsByType,
-        documentsByCompany,
-        recentDocuments
-      ] = await Promise.all([
-        this.prisma.document.count(),
-        this.prisma.document.groupBy({
-          by: ['type'],
-          _count: { type: true }
-        }),
-        this.prisma.document.groupBy({
-          by: ['companyId'],
-          _count: { companyId: true }
-        }),
-        this.prisma.document.count({
-          where: {
-            createdAt: {
-              gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) // Last 7 days
-            }
-          }
-        })
-      ]);
-
-      return {
-        totalDocuments,
-        documentsByType: documentsByType.reduce((acc, item) => {
-          acc[item.type] = item._count.type;
-          return acc;
-        }, {} as Record<string, number>),
-        documentsByCompany: documentsByCompany.reduce((acc, item) => {
-          acc[item.companyId || 'unknown'] = item._count.companyId;
-          return acc;
-        }, {} as Record<string, number>),
-        recentDocuments
-      };
-    } catch (error) {
-      console.error('Error getting document stats:', error);
-      throw error;
-    }
+    return map[type] || 'OTHER';
   }
 }

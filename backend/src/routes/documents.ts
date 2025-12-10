@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { Request, Response } from 'express';
 import Joi from 'joi';
 import multer from 'multer';
 import { asyncHandler, createError } from '../middleware/errorHandler';
@@ -22,7 +22,7 @@ const upload = multer({
 });
 
 // Upload and process document
-router.post('/upload', upload.single('document'), asyncHandler(async (req, res) => {
+router.post('/upload', upload.single('document'), asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) {
     throw createError('No file uploaded', 400);
   }
@@ -63,7 +63,7 @@ router.post('/upload', upload.single('document'), asyncHandler(async (req, res) 
     type: value.documentType,
     source: 'user-upload',
     companySymbol: value.companySymbol,
-    uploadedBy: req.user!.id,
+    uploadedBy: (req as any).user?.id, // FIX: Cast to any
     fileSize: req.file.size,
     mimeType: req.file.mimetype
   };
@@ -79,8 +79,12 @@ router.post('/upload', upload.single('document'), asyncHandler(async (req, res) 
 }));
 
 // Get user's documents
-router.get('/', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.get('/', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id; // FIX: Cast to any
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { page = '1', limit = '20', type, companySymbol } = req.query;
 
   const schema = Joi.object({
@@ -145,9 +149,13 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 // Get specific document
-router.get('/:id', asyncHandler(async (req, res) => {
+router.get('/:id', asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = req.user!.id;
+  const userId = (req as any).user?.id; // FIX: Cast to any
+  
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
 
   const prisma = req.app.locals.prisma;
   const document = await prisma.document.findFirst({
@@ -171,9 +179,13 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 // Get document summary
-router.get('/:id/summary', asyncHandler(async (req, res) => {
+router.get('/:id/summary', asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = req.user!.id;
+  const userId = (req as any).user?.id; // FIX: Cast to any
+
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
 
   const documentService = req.app.locals.documentService;
   const prisma = req.app.locals.prisma;
@@ -196,7 +208,7 @@ router.get('/:id/summary', asyncHandler(async (req, res) => {
 }));
 
 // Search documents
-router.post('/search', asyncHandler(async (req, res) => {
+router.post('/search', asyncHandler(async (req: Request, res: Response) => {
   const { query, filters } = req.body;
 
   const schema = Joi.object({
@@ -227,9 +239,13 @@ router.post('/search', asyncHandler(async (req, res) => {
 }));
 
 // Delete document
-router.delete('/:id', asyncHandler(async (req, res) => {
+router.delete('/:id', asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const userId = req.user!.id;
+  const userId = (req as any).user?.id; // FIX: Cast to any
+
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
 
   const documentService = req.app.locals.documentService;
   const prisma = req.app.locals.prisma;
@@ -252,7 +268,7 @@ router.delete('/:id', asyncHandler(async (req, res) => {
 }));
 
 // Get document statistics
-router.get('/stats/overview', asyncHandler(async (req, res) => {
+router.get('/stats/overview', asyncHandler(async (req: Request, res: Response) => {
   const documentService = req.app.locals.documentService;
   const stats = await documentService.getDocumentStats();
 
@@ -263,7 +279,7 @@ router.get('/stats/overview', asyncHandler(async (req, res) => {
 }));
 
 // Fetch documents from URL
-router.post('/fetch', asyncHandler(async (req, res) => {
+router.post('/fetch', asyncHandler(async (req: Request, res: Response) => {
   const { url, companySymbol, documentType, title } = req.body;
 
   const schema = Joi.object({
@@ -285,8 +301,7 @@ router.post('/fetch', asyncHandler(async (req, res) => {
     type: value.documentType,
     source: 'url',
     companySymbol: value.companySymbol,
-    url: value.url,
-    fetchedBy: req.user!.id
+    fetchedBy: (req as any).user?.id // FIX: Cast to any
   };
 
   const processedDocument = await documentService.fetchDocument(value.url, metadata);
@@ -303,7 +318,7 @@ router.post('/fetch', asyncHandler(async (req, res) => {
 }));
 
 // Get document types
-router.get('/types/list', asyncHandler(async (req, res) => {
+router.get('/types/list', asyncHandler(async (req: Request, res: Response) => {
   const documentTypes = [
     { value: 'ANNUAL_REPORT', label: 'Annual Report' },
     { value: 'QUARTERLY_REPORT', label: 'Quarterly Report' },

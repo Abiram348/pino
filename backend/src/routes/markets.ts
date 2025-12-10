@@ -122,7 +122,8 @@ router.post('/quotes', asyncHandler(async (req, res) => {
   const marketDataService = req.app.locals.marketDataService as MarketDataService;
   
   // Fetch quotes in parallel
-  const quotePromises = value.symbols.map(symbol => 
+  // FIX: Added ': string' type to symbol
+  const quotePromises = value.symbols.map((symbol: string) => 
     marketDataService.getRealTimeQuote(symbol.toUpperCase())
   );
 
@@ -148,7 +149,9 @@ router.get('/overview', asyncHandler(async (req, res) => {
   
   // Get some popular stocks
   const popularSymbols = ['AAPL', 'GOOGL', 'MSFT', 'TSLA', 'AMZN', 'RELIANCE', 'TCS', 'INFY'];
-  const quotePromises = popularSymbols.map(symbol => 
+  
+  // FIX: Added ': string' type to symbol
+  const quotePromises = popularSymbols.map((symbol: string) => 
     marketDataService.getRealTimeQuote(symbol)
   );
   

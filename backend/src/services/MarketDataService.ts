@@ -1,9 +1,8 @@
 import { PrismaClient } from '@prisma/client';
-import { createClient, RedisClientType } from 'redis';
-import axios from 'axios';
-import * as yfinance from 'yfinance';
-import { AlphavantageAPI } from 'alphavantage';
+import { RedisClientType } from 'redis';
+import yahooFinance from 'yahoo-finance2';
 
+// Interface definitions
 export interface StockQuote {
   symbol: string;
   price: number;
@@ -45,16 +44,11 @@ export interface CompanyInfo {
 export class MarketDataService {
   private prisma: PrismaClient;
   private redis: RedisClientType<any>;
-  private alphaVantage: AlphavantageAPI;
   private cacheTimeout = 300; // 5 minutes
 
   constructor(prisma: PrismaClient, redis: RedisClientType<any>) {
     this.prisma = prisma;
     this.redis = redis;
-    this.alphaVantage = new AlphavantageAPI({
-      key: process.env.ALPHA_VANTAGE_API_KEY!,
-      outputsize: 'compact'
-    });
   }
 
   async getRealTimeQuote(symbol: string): Promise<StockQuote | null> {
@@ -65,43 +59,13 @@ export class MarketDataService {
         return JSON.parse(cached);
       }
 
-      let quote: StockQuote | null = null;
+      // Fetch from Yahoo Finance using 'as any' to bypass strict type checks
+      const quote = await yahooFinance.quote(symbol) as any;
 
-      // Try different data sources based on exchange
-      if (this.isUSMarket(symbol)) {
-        quote = await this.getUSQuote(symbol);
-      } else if (this.isIndianMarket(symbol)) {
-        quote = await this.getIndianQuote(symbol);
-      }
+      if (!quote) return null;
 
-      if (quote) {
-        // Cache the result
-        await this.redis.setEx(`quote:${symbol}`, this.cacheTimeout, JSON.stringify(quote));
-        
-        // Store in database
-        await this.storeQuote(quote);
-      }
-
-      return quote;
-    } catch (error) {
-      console.error(`Error fetching quote for ${symbol}:`, error);
-      return null;
-    }
-  }
-
-  private async getUSQuote(symbol: string): Promise<StockQuote | null> {
-    try {
-      // Using yfinance for US markets
-      const ticker = yfinance.ticker(symbol);
-      const info = await ticker.info;
-      const quote = await ticker.quote;
-
-      if (!quote || !info) {
-        return null;
-      }
-
-      return {
-        symbol: symbol.toUpperCase(),
+      const result: StockQuote = {
+        symbol: quote.symbol,
         price: quote.regularMarketPrice || 0,
         change: quote.regularMarketChange || 0,
         changePercent: quote.regularMarketChangePercent || 0,
@@ -110,44 +74,19 @@ export class MarketDataService {
         low: quote.regularMarketDayLow || 0,
         open: quote.regularMarketOpen || 0,
         previousClose: quote.regularMarketPreviousClose || 0,
-        marketCap: info.marketCap,
+        marketCap: quote.marketCap,
         timestamp: new Date()
       };
+
+      // Cache the result
+      await this.redis.setEx(`quote:${symbol}`, this.cacheTimeout, JSON.stringify(result));
+      
+      // Store in database (fire and forget)
+      this.storeQuote(result).catch(err => console.error('Error storing quote:', err));
+
+      return result;
     } catch (error) {
-      console.error(`Error fetching US quote for ${symbol}:`, error);
-      return null;
-    }
-  }
-
-  private async getIndianQuote(symbol: string): Promise<StockQuote | null> {
-    try {
-      // Using NSE API for Indian markets
-      const response = await axios.get(`https://www.nseindia.com/api/quote-equity?symbol=${symbol}`);
-      const data = response.data;
-
-      if (!data || !data.priceInfo) {
-        return null;
-      }
-
-      const priceInfo = data.priceInfo;
-      const change = priceInfo.change || 0;
-      const changePercent = priceInfo.pChange || 0;
-
-      return {
-        symbol: symbol.toUpperCase(),
-        price: priceInfo.lastPrice || 0,
-        change: change,
-        changePercent: changePercent,
-        volume: priceInfo.totalTradedVolume || 0,
-        high: priceInfo.intraDayHighLow.max || 0,
-        low: priceInfo.intraDayHighLow.min || 0,
-        open: priceInfo.open || 0,
-        previousClose: priceInfo.previousClose || 0,
-        marketCap: priceInfo.marketCap,
-        timestamp: new Date()
-      };
-    } catch (error) {
-      console.error(`Error fetching Indian quote for ${symbol}:`, error);
+      console.error(`Error fetching quote for ${symbol}:`, error);
       return null;
     }
   }
@@ -161,13 +100,38 @@ export class MarketDataService {
         return JSON.parse(cached);
       }
 
-      let data: HistoricalData[] = [];
-
-      if (this.isUSMarket(symbol)) {
-        data = await this.getUSHistoricalData(symbol, period);
-      } else if (this.isIndianMarket(symbol)) {
-        data = await this.getIndianHistoricalData(symbol, period);
+      // Calculate dates based on period
+      const endDate = new Date();
+      const startDate = new Date();
+      
+      switch(period) {
+        case '1d': startDate.setDate(endDate.getDate() - 1); break;
+        case '5d': startDate.setDate(endDate.getDate() - 5); break;
+        case '1mo': startDate.setMonth(endDate.getMonth() - 1); break;
+        case '6mo': startDate.setMonth(endDate.getMonth() - 6); break;
+        case '1y': startDate.setFullYear(endDate.getFullYear() - 1); break;
+        case '5y': startDate.setFullYear(endDate.getFullYear() - 5); break;
+        default: startDate.setFullYear(endDate.getFullYear() - 1);
       }
+
+      const queryOptions = {
+        period1: startDate,
+        period2: endDate,
+        interval: period === '1d' || period === '5d' ? '15m' : '1d'
+      };
+
+      // Cast to any to avoid complex interval type matching
+      const history = await yahooFinance.historical(symbol, queryOptions as any) as any[];
+      
+      const data: HistoricalData[] = history.map((row: any) => ({
+        symbol: symbol.toUpperCase(),
+        date: new Date(row.date).toISOString().split('T')[0],
+        open: row.open,
+        high: row.high,
+        low: row.low,
+        close: row.close,
+        volume: row.volume
+      }));
 
       if (data.length > 0) {
         // Cache for 1 hour
@@ -177,37 +141,6 @@ export class MarketDataService {
       return data;
     } catch (error) {
       console.error(`Error fetching historical data for ${symbol}:`, error);
-      return [];
-    }
-  }
-
-  private async getUSHistoricalData(symbol: string, period: string): Promise<HistoricalData[]> {
-    try {
-      const ticker = yfinance.ticker(symbol);
-      const history = await ticker.history({ period: period as any });
-      
-      return history.map((row: any) => ({
-        symbol: symbol.toUpperCase(),
-        date: row.Date.toISOString().split('T')[0],
-        open: row.Open,
-        high: row.High,
-        low: row.Low,
-        close: row.Close,
-        volume: row.Volume
-      }));
-    } catch (error) {
-      console.error(`Error fetching US historical data for ${symbol}:`, error);
-      return [];
-    }
-  }
-
-  private async getIndianHistoricalData(symbol: string, period: string): Promise<HistoricalData[]> {
-    try {
-      // This would need to be implemented with NSE/BSE APIs
-      // For now, returning empty array
-      return [];
-    } catch (error) {
-      console.error(`Error fetching Indian historical data for ${symbol}:`, error);
       return [];
     }
   }
@@ -235,32 +168,42 @@ export class MarketDataService {
         };
       }
 
-      let companyInfo: CompanyInfo | null = null;
+      // Fetch from Yahoo Finance
+      const quote = await yahooFinance.quoteSummary(symbol, { modules: ['summaryProfile', 'price'] }) as any;
+      const profile = quote.summaryProfile;
+      const price = quote.price;
 
-      if (this.isUSMarket(symbol)) {
-        companyInfo = await this.getUSCompanyInfo(symbol);
-      } else if (this.isIndianMarket(symbol)) {
-        companyInfo = await this.getIndianCompanyInfo(symbol);
-      }
+      if (!profile || !price) return null;
 
-      if (companyInfo) {
-        // Store in database
-        await this.prisma.company.create({
-          data: {
-            symbol: companyInfo.symbol,
-            name: companyInfo.name,
-            description: companyInfo.description,
-            sector: companyInfo.sector,
-            industry: companyInfo.industry,
-            marketCap: companyInfo.marketCap,
-            exchange: companyInfo.exchange,
-            country: companyInfo.country,
-            currency: companyInfo.currency,
-            logo: companyInfo.logo,
-            website: companyInfo.website
-          }
-        });
-      }
+      const companyInfo: CompanyInfo = {
+        symbol: symbol.toUpperCase(),
+        name: price.longName || price.shortName || symbol,
+        description: profile.longBusinessSummary || '',
+        sector: profile.sector || '',
+        industry: profile.industry || '',
+        marketCap: price.marketCap || 0,
+        exchange: price.exchangeName || 'Unknown',
+        country: profile.country || 'Unknown',
+        currency: price.currency || 'USD',
+        website: profile.website
+      };
+
+      // Store in database
+      await this.prisma.company.create({
+        data: {
+          symbol: companyInfo.symbol,
+          name: companyInfo.name,
+          description: companyInfo.description,
+          sector: companyInfo.sector,
+          industry: companyInfo.industry,
+          marketCap: companyInfo.marketCap,
+          exchange: companyInfo.exchange,
+          country: companyInfo.country,
+          currency: companyInfo.currency,
+          logo: companyInfo.logo,
+          website: companyInfo.website
+        }
+      });
 
       return companyInfo;
     } catch (error) {
@@ -269,62 +212,45 @@ export class MarketDataService {
     }
   }
 
-  private async getUSCompanyInfo(symbol: string): Promise<CompanyInfo | null> {
-    try {
-      const ticker = yfinance.ticker(symbol);
-      const info = await ticker.info;
-
-      if (!info) {
-        return null;
-      }
-
-      return {
-        symbol: symbol.toUpperCase(),
-        name: info.longName || info.shortName || symbol,
-        description: info.businessSummary || '',
-        sector: info.sector || '',
-        industry: info.industry || '',
-        marketCap: info.marketCap || 0,
-        exchange: info.exchange || 'NYSE',
-        country: info.country || 'US',
-        currency: info.currency || 'USD',
-        logo: info.logoUrl,
-        website: info.website
-      };
-    } catch (error) {
-      console.error(`Error fetching US company info for ${symbol}:`, error);
-      return null;
-    }
-  }
-
-  private async getIndianCompanyInfo(symbol: string): Promise<CompanyInfo | null> {
-    try {
-      // This would need to be implemented with NSE/BSE APIs
-      // For now, returning null
-      return null;
-    } catch (error) {
-      console.error(`Error fetching Indian company info for ${symbol}:`, error);
-      return null;
-    }
-  }
-
   async searchCompanies(query: string, limit: number = 20): Promise<CompanyInfo[]> {
     try {
-      const results = await this.prisma.company.findMany({
+      // 1. Search in Yahoo Finance
+      const results = await yahooFinance.search(query) as any;
+      
+      const apiResults = results.quotes
+        ? results.quotes
+            .slice(0, limit)
+            .map((item: any) => ({
+              symbol: item.symbol,
+              name: item.longname || item.shortname || item.symbol,
+              description: '',
+              sector: '',
+              industry: '',
+              marketCap: 0,
+              exchange: item.exchange || '',
+              country: '',
+              currency: ''
+            }))
+        : [];
+        
+      return apiResults;
+
+    } catch (error) {
+      console.error('Error searching companies:', error);
+      
+      // Fallback to local DB search
+      const dbResults = await this.prisma.company.findMany({
         where: {
           OR: [
             { name: { contains: query, mode: 'insensitive' } },
-            { symbol: { contains: query, mode: 'insensitive' } },
-            { sector: { contains: query, mode: 'insensitive' } },
-            { industry: { contains: query, mode: 'insensitive' } }
+            { symbol: { contains: query, mode: 'insensitive' } }
           ],
           isActive: true
         },
-        take: limit,
-        orderBy: { marketCap: 'desc' }
+        take: limit
       });
 
-      return results.map(company => ({
+      return dbResults.map(company => ({
         symbol: company.symbol,
         name: company.name,
         description: company.description || '',
@@ -337,9 +263,6 @@ export class MarketDataService {
         logo: company.logo || undefined,
         website: company.website || undefined
       }));
-    } catch (error) {
-      console.error('Error searching companies:', error);
-      return [];
     }
   }
 
@@ -357,7 +280,8 @@ export class MarketDataService {
             price: quote.price,
             change: quote.change,
             changePercent: quote.changePercent,
-            volume: BigInt(quote.volume),
+            // Safe integer conversion for BigInt
+            volume: BigInt(Math.floor(quote.volume)),
             high: quote.high,
             low: quote.low,
             open: quote.open,
@@ -366,18 +290,8 @@ export class MarketDataService {
         });
       }
     } catch (error) {
-      console.error('Error storing quote:', error);
+      // Silently fail or log debug info
     }
-  }
-
-  private isUSMarket(symbol: string): boolean {
-    // Simple heuristic - can be improved with exchange detection
-    return symbol.length <= 5 && !symbol.includes('.');
-  }
-
-  private isIndianMarket(symbol: string): boolean {
-    // Simple heuristic - can be improved with exchange detection
-    return symbol.includes('.') || symbol.length > 5;
   }
 
   async getMarketIndices(): Promise<any[]> {

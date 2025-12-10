@@ -1,12 +1,18 @@
-import express from 'express';
+import express, { Request, Response } from 'express';
 import Joi from 'joi';
 import { asyncHandler, createError } from '../middleware/errorHandler';
 
 const router = express.Router();
 
 // Get user's portfolios
-router.get('/', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.get('/', asyncHandler(async (req: Request, res: Response) => {
+  // FIX: Cast req to any to access user
+  const userId = (req as any).user?.id;
+  
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const prisma = req.app.locals.prisma;
 
   const portfolios = await prisma.portfolio.findMany({
@@ -28,8 +34,12 @@ router.get('/', asyncHandler(async (req, res) => {
 }));
 
 // Create new portfolio
-router.post('/', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.post('/', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id;
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { name, description } = req.body;
 
   const schema = Joi.object({
@@ -59,8 +69,12 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 // Get specific portfolio
-router.get('/:id', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.get('/:id', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id;
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { id } = req.params;
 
   const prisma = req.app.locals.prisma;
@@ -86,8 +100,12 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 // Add position to portfolio
-router.post('/:id/positions', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.post('/:id/positions', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id;
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { id } = req.params;
   const { symbol, quantity, averagePrice, notes } = req.body;
 
@@ -154,8 +172,12 @@ router.post('/:id/positions', asyncHandler(async (req, res) => {
 }));
 
 // Update position
-router.put('/:id/positions/:positionId', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.put('/:id/positions/:positionId', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id;
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { id, positionId } = req.params;
   const { quantity, averagePrice, notes } = req.body;
 
@@ -207,8 +229,12 @@ router.put('/:id/positions/:positionId', asyncHandler(async (req, res) => {
 }));
 
 // Delete position
-router.delete('/:id/positions/:positionId', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.delete('/:id/positions/:positionId', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id;
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { id, positionId } = req.params;
 
   const prisma = req.app.locals.prisma;
@@ -234,8 +260,12 @@ router.delete('/:id/positions/:positionId', asyncHandler(async (req, res) => {
 }));
 
 // Get portfolio performance
-router.get('/:id/performance', asyncHandler(async (req, res) => {
-  const userId = req.user!.id;
+router.get('/:id/performance', asyncHandler(async (req: Request, res: Response) => {
+  const userId = (req as any).user?.id;
+  if (!userId) {
+    throw createError('User ID not found in request', 401);
+  }
+
   const { id } = req.params;
   const { period = '1y' } = req.query;
 
@@ -261,7 +291,8 @@ router.get('/:id/performance', asyncHandler(async (req, res) => {
   // Calculate portfolio performance
   let totalValue = 0;
   let totalCost = 0;
-  const positions = [];
+  // FIX: Type the array to allow objects to be pushed
+  const positions: any[] = [];
 
   for (const item of portfolio.items) {
     const currentQuote = await marketDataService.getRealTimeQuote(item.company.symbol);
@@ -277,7 +308,7 @@ router.get('/:id/performance', asyncHandler(async (req, res) => {
       currentValue,
       cost,
       gainLoss: currentValue - cost,
-      gainLossPercent: ((currentValue - cost) / cost) * 100
+      gainLossPercent: cost === 0 ? 0 : ((currentValue - cost) / cost) * 100
     });
   }
 

@@ -20,8 +20,11 @@ export function SearchBar() {
   const [isOpen, setIsOpen] = useState(false)
   const router = useRouter()
   const searchRef = useRef<HTMLDivElement>(null)
+  
+  // Debounce the search query to avoid too many API calls
   const debouncedQuery = useDebounce(query, 300)
 
+  // Effect to trigger search when debounced query changes
   useEffect(() => {
     if (debouncedQuery.length > 1) {
       searchCompanies(debouncedQuery)
@@ -30,6 +33,7 @@ export function SearchBar() {
     }
   }, [debouncedQuery])
 
+  // Close dropdown when clicking outside
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
@@ -44,7 +48,7 @@ export function SearchBar() {
   const searchCompanies = async (searchQuery: string) => {
     setIsLoading(true)
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
       const response = await fetch(
         `${apiUrl}/api/markets/search?q=${encodeURIComponent(searchQuery)}`
       )
@@ -55,12 +59,13 @@ export function SearchBar() {
       }
     } catch (error) {
       console.error('Search error:', error)
-      // Set mock results if API fails
+      // Fallback Mock Data if API fails
       const mockResults = [
         { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', country: 'US' },
         { symbol: 'GOOGL', name: 'Alphabet Inc.', exchange: 'NASDAQ', country: 'US' },
         { symbol: 'MSFT', name: 'Microsoft Corp.', exchange: 'NASDAQ', country: 'US' },
-        { symbol: 'RELIANCE', name: 'Reliance Industries', exchange: 'NSE', country: 'India' }
+        { symbol: 'RELIANCE', name: 'Reliance Industries', exchange: 'NSE', country: 'India' },
+        { symbol: 'TCS', name: 'Tata Consultancy Services', exchange: 'NSE', country: 'India' }
       ].filter(company => 
         company.symbol.toLowerCase().includes(searchQuery.toLowerCase()) ||
         company.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -75,12 +80,13 @@ export function SearchBar() {
     setQuery('')
     setResults([])
     setIsOpen(false)
+    // Redirect to company details page (Create this page later!)
     router.push(`/company/${result.symbol}`)
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && query.trim()) {
-      // Try to find exact match first
+      // Try to find exact match first, otherwise pick the first result
       const exactMatch = results.find(
         result => result.symbol.toLowerCase() === query.toLowerCase()
       )
@@ -95,9 +101,9 @@ export function SearchBar() {
 
   return (
     <div ref={searchRef} className="relative w-full">
-      <div className="relative">
-        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-          <MagnifyingGlassIcon className="h-5 w-5 text-gray-400" />
+      <div className="relative group">
+        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+          <MagnifyingGlassIcon className="h-6 w-6 text-slate-400 group-focus-within:text-indigo-500 transition-colors" />
         </div>
         <input
           type="text"
@@ -108,12 +114,12 @@ export function SearchBar() {
           }}
           onKeyDown={handleKeyDown}
           onFocus={() => setIsOpen(true)}
-          placeholder="Search companies... Try @AAPL or INFY"
-          className="block w-full pl-10 pr-3 py-3 border border-gray-300 rounded-lg leading-5 bg-white placeholder-gray-500 focus:outline-none focus:placeholder-gray-400 focus:ring-1 focus:ring-primary-500 focus:border-primary-500 text-lg"
+          placeholder="Search companies... Try @AAPL or RELIANCE"
+          className="block w-full pl-12 pr-12 py-4 bg-white border border-slate-200 rounded-2xl leading-5 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-500 text-lg shadow-sm transition-all"
         />
         {isLoading && (
-          <div className="absolute inset-y-0 right-0 pr-3 flex items-center">
-            <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-primary-600"></div>
+          <div className="absolute inset-y-0 right-0 pr-4 flex items-center">
+            <div className="animate-spin rounded-full h-5 w-5 border-2 border-slate-200 border-t-indigo-600"></div>
           </div>
         )}
       </div>
@@ -121,50 +127,53 @@ export function SearchBar() {
       <AnimatePresence>
         {isOpen && (results.length > 0 || query.length > 1) && (
           <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="absolute z-50 mt-1 w-full bg-white shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none"
+            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.98 }}
+            className="absolute z-50 mt-2 w-full bg-white shadow-xl shadow-slate-200/50 rounded-2xl py-2 overflow-hidden border border-slate-100"
           >
             {results.length > 0 ? (
-              results.map((result, index) => (
-                <motion.div
-                  key={result.symbol}
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: index * 0.05 }}
-                  onClick={() => handleResultClick(result)}
-                  className="cursor-pointer select-none relative py-3 px-4 hover:bg-gray-50 focus:bg-gray-50"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-3">
-                      <div className="flex-shrink-0">
-                        <div className="w-8 h-8 bg-primary-100 rounded-full flex items-center justify-center">
-                          <span className="text-primary-600 font-medium text-sm">
+              <div className="max-h-[300px] overflow-y-auto custom-scrollbar">
+                {results.map((result, index) => (
+                  <motion.div
+                    key={result.symbol}
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: index * 0.05 }}
+                    onClick={() => handleResultClick(result)}
+                    className="cursor-pointer select-none relative py-3 px-4 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-none"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center space-x-3">
+                        <div className="flex-shrink-0">
+                          <div className="w-10 h-10 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600 font-bold text-sm">
                             {result.symbol.charAt(0)}
-                          </span>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center space-x-2">
-                          <p className="text-sm font-medium text-gray-900 truncate">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center space-x-2">
+                            <p className="text-sm font-bold text-slate-900 truncate">
+                              {result.symbol}
+                            </p>
+                            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                              {result.exchange}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-500 truncate">
                             {result.name}
                           </p>
-                          <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
-                            {result.symbol}
-                          </span>
                         </div>
-                        <p className="text-xs text-gray-500 truncate">
-                          {result.exchange} • {result.country}
-                        </p>
+                      </div>
+                      <div className="text-xs font-medium text-slate-400">
+                        {result.country}
                       </div>
                     </div>
-                  </div>
-                </motion.div>
-              ))
+                  </motion.div>
+                ))}
+              </div>
             ) : query.length > 1 && !isLoading ? (
-              <div className="py-3 px-4 text-sm text-gray-500">
-                No companies found for "{query}"
+              <div className="py-8 text-center">
+                <p className="text-slate-500">No companies found for "{query}"</p>
               </div>
             ) : null}
           </motion.div>
