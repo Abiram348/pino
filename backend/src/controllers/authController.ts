@@ -109,7 +109,6 @@ export const verifyOTP = async (req: Request, res: Response, next: NextFunction)
     // Remove password from the user object before sending to frontend
     const { password: _, ...userWithoutPassword } = updatedUser;
 
-
     res.json({
       success: true,
       message: 'Account verified successfully',
@@ -123,11 +122,11 @@ export const verifyOTP = async (req: Request, res: Response, next: NextFunction)
   }
 };
 
-// --- 3. LOGIN (Step 1: Validate Creds & Send OTP) ---
+// --- 3. LOGIN (Password + PIN flow; no OTP) ---
 export const login = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { email, password } = req.body;
-    const identifier = email; // Frontend sends 'email' field, could be username
+    const identifier = email; // email or username
 
     // 1. Find user by Email OR Username
     const user = await prisma.user.findFirst({
@@ -140,42 +139,26 @@ export const login = async (req: Request, res: Response, next: NextFunction) => 
     });
 
     if (!user) throw createError('Invalid credentials', 401);
-
-    // 2. Check Verification
     if (!user.isVerified) throw createError('Please verify your email first', 403);
-    
-    // 3. Check Active Status
     if (!user.isActive) throw createError('Account is deactivated', 401);
 
     // 4. Check Password
     const isValid = await bcrypt.compare(password, user.password!);
     if (!isValid) throw createError('Invalid credentials', 401);
 
-    // 5. Generate New OTP for Login
-    const otp = generateOTP();
-    const otpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
+    // 5. Issue token immediately; frontend will prompt for PIN to unlock
+    const token = generateToken(user.id, user.email);
 
-    // 6. Save OTP to Database
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { otp, otpExpires }
-    });
+    // Remove password before sending
+    const { password: _password, ...safeUser } = user;
 
-    // 7. Send OTP Email
-    await transporter.sendMail({
-      from: `"Pino Security" <${process.env.SMTP_USER}>`,
-      to: user.email,
-      subject: 'Login Verification Code',
-      html: `<h3>Your Login Code:</h3><h1>${otp}</h1><p>Expires in 10 minutes.</p>`
-    });
-
-    // 8. Respond (NO TOKEN YET)
     res.json({
       success: true,
-      message: 'OTP sent to email',
+      message: 'Login successful',
       data: { 
-        email: user.email,
-        requiresOtp: true 
+        user: safeUser,
+        token,
+        requiresPin: !user.pin // true if user has not set a PIN yet
       }
     });
 
@@ -241,14 +224,13 @@ export const setPin = async (req: Request, res: Response, next: NextFunction) =>
   try {
     const { userId, pin } = req.body;
 
-    if (!pin || pin.length !== 5) {
-      throw createError('PIN must be exactly 5 digits', 400);
+    if (!pin || pin.length !== 4) {
+      throw createError('PIN must be exactly 4 digits', 400);
     }
 
     // Hash the PIN for security
     const hashedPin = await bcrypt.hash(pin, 10);
 
-    // Update the database structure
     await prisma.user.update({
       where: { id: userId },
       data: { pin: hashedPin }
@@ -274,7 +256,6 @@ export const verifyPin = async (req: Request, res: Response, next: NextFunction)
     const isValid = await bcrypt.compare(pin, user.pin);
     if (!isValid) throw createError('Invalid PIN', 401);
 
-    // If verified, return success. Frontend handles the unlock.
     res.json({
       success: true,
       message: 'PIN verified'
@@ -283,3 +264,36 @@ export const verifyPin = async (req: Request, res: Response, next: NextFunction)
     next(error);
   }
 };
+
+// --- 7. UPDATE PROFILE ---
+export const updateProfile = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser) {
+      throw createError('Unauthorized', 401);
+    }
+
+    const { firstName, lastName, username, email } = req.body;
+
+    const updatedUser = await prisma.user.update({
+      where: { id: authUser.id },
+      data: {
+        firstName,
+        lastName,
+        username,
+        // email updates can be restricted later; for now, keep current email
+      }
+    });
+
+    const { password: _, ...safeUser } = updatedUser;
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully',
+      data: { user: safeUser }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

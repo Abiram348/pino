@@ -1,13 +1,15 @@
 import express from 'express';
 import Joi from 'joi';
 import { createError } from '../middleware/errorHandler';
-import { 
-  register, 
-  login, 
-  verifyOTP, 
+import { authenticate } from '../middleware/auth'; // ✅ Fixed Import
+import {
+  register,
+  login,
+  verifyOTP,
   googleLogin,
   setPin,
-  verifyPin 
+  verifyPin,
+  updateProfile
 } from '../controllers/authController';
 
 const router = express.Router();
@@ -25,8 +27,7 @@ const registerSchema = Joi.object({
 });
 
 const loginSchema = Joi.object({
-  // ✅ CHANGED: Removed .email() so it accepts Username OR Email
-  email: Joi.string().required(),
+  email: Joi.string().required(), // Accepts Username or Email
   password: Joi.string().required()
 });
 
@@ -38,9 +39,10 @@ const otpSchema = Joi.object({
 const googleSchema = Joi.object({
   credential: Joi.string().required()
 });
+
 const pinSchema = Joi.object({
   userId: Joi.string().required(),
-  pin: Joi.string().length(5).pattern(/^[0-9]+$/).required()
+  pin: Joi.string().length(4).pattern(/^[0-9]+$/).required()
 });
 
 // --- Middleware for Validation ---
@@ -57,5 +59,8 @@ router.post('/verify-otp', validate(otpSchema), verifyOTP);
 router.post('/google', validate(googleSchema), googleLogin);
 router.post('/set-pin', validate(pinSchema), setPin);
 router.post('/verify-pin', validate(pinSchema), verifyPin);
+
+// ✅ Added 'authenticate' middleware here to fix the crash
+router.put('/profile', authenticate, updateProfile);
 
 export default router;

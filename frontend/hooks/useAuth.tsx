@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useContext, useEffect, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import toast from 'react-hot-toast'
 
@@ -13,7 +13,7 @@ interface User {
   avatar?: string
   isActive: boolean
   isVerified: boolean
-  pin?: string // Must be included to check for PIN status
+  pin?: string // Track if the user has a PIN set
 }
 
 interface RegisterData {
@@ -28,13 +28,13 @@ interface RegisterData {
 interface AuthContextType {
   user: User | null
   isLoading: boolean
-  isAppLocked: boolean
+  isAppLocked: boolean // New: Is the app waiting for PIN?
   login: (email: string, password: string) => Promise<void>
   register: (userData: RegisterData) => Promise<void>
   logout: () => void
   updateProfile: (data: Partial<User>) => Promise<void>
-  unlockApp: (pin: string) => Promise<boolean>
-  setAppPin: (pin: string) => Promise<void>
+  unlockApp: (pin: string) => Promise<boolean> // New
+  setAppPin: (pin: string) => Promise<void>    // New
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -42,12 +42,9 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [isLoading, setIsLoading] = useState(true)
-  const [isAppLocked, setIsAppLocked] = useState(true) 
+  const [isAppLocked, setIsAppLocked] = useState(true) // Default to locked
   const router = useRouter()
   const pathname = usePathname()
-
-  // --- Helpers ---
-  const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
 
   // 1. Check Auth on Load (Restores session & Locks App)
   useEffect(() => {
@@ -55,12 +52,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const token = localStorage.getItem('token')
         const savedUser = localStorage.getItem('user')
-        
+
         if (token && savedUser) {
           const parsedUser = JSON.parse(savedUser)
           setUser(parsedUser)
-          
+
           // CRITICAL: On refresh, force the lock
+          // But don't lock if we are on public pages
           const publicPaths = ['/auth/login', '/auth/register', '/', '/auth/verify-otp']
           if (!publicPaths.includes(window.location.pathname)) {
             setIsAppLocked(true)
@@ -68,7 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setIsAppLocked(false)
           }
         } else {
-           setIsAppLocked(false)
+          setIsAppLocked(false)
         }
       } catch (error) {
         console.error('Failed to parse user data:', error)
@@ -81,9 +79,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     initAuth()
   }, [])
 
-  // 2. Login Function (2FA - OTP Flow)
+  // 2. Login Function (password -> token -> PIN unlock)
   const login = async (identifier: string, password: string) => {
     try {
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
+
       const response = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -92,21 +92,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const data = await response.json()
 
-      if (data.success) {
-        if (data.data.requiresOtp) {
-          toast.success('Credentials valid. Please check your email for OTP.')
-          router.push(`/auth/verify-otp?email=${encodeURIComponent(data.data.email)}`)
-          return
-        }
-        
-        // This block should ideally not run, as the token is returned after OTP verification
-        if (data.data.token) {
-           throw new Error("Unexpected token. Login must proceed through OTP verification.")
-        }
-
-      } else {
+      if (!data.success || !data.data.token) {
         throw new Error(data.message || 'Login failed')
       }
+
+      localStorage.setItem('token', data.data.token)
+      localStorage.setItem('user', JSON.stringify(data.data.user))
+      setUser(data.data.user)
+
+      // If they have a PIN, lock the app so they must enter it
+      // If they don't have a PIN, the PinGuard will prompt them to set one
+      setIsAppLocked(true)
+
+      toast.success('Login successful!')
+      router.push('/')
     } catch (error: any) {
       console.error('Login Error:', error)
       toast.error(error.message || 'Login failed')
@@ -117,6 +116,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // 3. Register Function
   const register = async (userData: RegisterData) => {
     try {
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
+
       const response = await fetch(`${baseUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -130,6 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       toast.success('Account created! Please verify your email.')
+      // Redirect handled by RegisterPage component
       
     } catch (error: any) {
       console.error('Register Error:', error)
@@ -142,13 +144,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const unlockApp = async (pin: string) => {
     if (!user) return false;
     try {
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
       const res = await fetch(`${baseUrl}/api/auth/verify-pin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: user.id, pin })
       })
       const data = await res.json()
-      
+
       if (data.success) {
         setIsAppLocked(false) // UNLOCK!
         return true
@@ -158,7 +161,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err) {
       console.error('PIN Verify Error:', err)
-      toast.error('Could not connect to verify PIN.')
       return false
     }
   }
@@ -167,26 +169,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const setAppPin = async (pin: string) => {
     if (!user) return;
     try {
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
       const res = await fetch(`${baseUrl}/api/auth/set-pin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: user.id, pin })
       })
       const data = await res.json()
-      
+
       if (data.success) {
+        // Update local user state to know they now have a pin
         const updatedUser = { ...user, pin: 'hashed_placeholder' }
         setUser(updatedUser)
         localStorage.setItem('user', JSON.stringify(updatedUser))
-        
-        setIsAppLocked(false)
+
+        setIsAppLocked(false) // Unlock immediately
         toast.success('PIN set successfully!')
-        router.push('/dashboard')
-      } else {
-        throw new Error(data.message || 'Failed to set PIN')
+        router.push('/')
       }
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to set PIN')
+    } catch (err) {
+      toast.error('Failed to set PIN')
     }
   }
 
@@ -202,7 +204,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // 7. Update Profile
   const updateProfile = async (data: Partial<User>) => {
-    // ... (implementation omitted for brevity, but use local storage sync)
+    try {
+      const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5001'
+      const token = localStorage.getItem('token')
+
+      const response = await fetch(`${baseUrl}/api/auth/profile`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify(data)
+      })
+
+      const responseData = await response.json()
+
+      if (responseData.success) {
+        const newUser = responseData.data.user
+        setUser(newUser)
+        localStorage.setItem('user', JSON.stringify(newUser))
+        toast.success('Profile updated successfully!')
+      } else {
+        throw new Error(responseData.message || 'Update failed')
+      }
+    } catch (error: any) {
+      toast.error(error.message || 'Update failed')
+      throw error
+    }
   }
 
   return (

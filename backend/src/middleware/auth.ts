@@ -2,16 +2,25 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { PrismaClient } from '@prisma/client';
 
-interface AuthenticatedRequest extends Request {
-  user?: {
-    id: string;
-    email: string;
-    username: string;
-  };
+const prisma = new PrismaClient();
+
+// extend Express Request type globally to avoid TS errors
+declare global {
+  namespace Express {
+    interface Request {
+      user?: {
+        id: string;
+        email: string;
+        username: string;
+        isActive: boolean;
+      };
+    }
+  }
 }
 
-export const authenticateToken = async (
-  req: AuthenticatedRequest,
+// ✅ RENAMED to 'authenticate' to match your import in routes/auth.ts
+export const authenticate = async (
+  req: Request,
   res: Response,
   next: NextFunction
 ) => {
@@ -24,9 +33,8 @@ export const authenticateToken = async (
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET!) as any;
-    
+
     // Verify user still exists and is active
-    const prisma = req.app.locals.prisma as PrismaClient;
     const user = await prisma.user.findUnique({
       where: { id: decoded.userId },
       select: { id: true, email: true, username: true, isActive: true }
@@ -39,13 +47,12 @@ export const authenticateToken = async (
     req.user = user;
     next();
   } catch (error) {
-    console.error('Authentication error:', error);
-    return res.status(403).json({ error: 'Invalid token' });
+    return res.status(403).json({ error: 'Invalid or expired token' });
   }
 };
 
 export const optionalAuth = async (
-  req: AuthenticatedRequest,
+  req: Request,
   res: Response,
   next: NextFunction
 ) => {
@@ -56,7 +63,6 @@ export const optionalAuth = async (
     if (token) {
       const decoded = jwt.verify(token, process.env.JWT_SECRET!) as any;
       
-      const prisma = req.app.locals.prisma as PrismaClient;
       const user = await prisma.user.findUnique({
         where: { id: decoded.userId },
         select: { id: true, email: true, username: true, isActive: true }
@@ -66,24 +72,20 @@ export const optionalAuth = async (
         req.user = user;
       }
     }
-
     next();
   } catch (error) {
-    // Continue without authentication for optional auth
     next();
   }
 };
 
 export const requireRole = (roles: string[]) => {
-  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    // For now, we'll implement basic role checking
-    // In a more complex system, you'd have user roles in the database
-    const userRole = 'user'; // Default role
-    
+    const userRole = 'user'; 
+
     if (!roles.includes(userRole)) {
       return res.status(403).json({ error: 'Insufficient permissions' });
     }

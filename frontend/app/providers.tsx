@@ -3,7 +3,7 @@
 import { QueryClient, QueryClientProvider } from 'react-query'
 import { useState } from 'react'
 import { AuthProvider } from '@/hooks/useAuth'
-
+import { ThemeProvider as NextThemesProvider } from "next-themes";
 export function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(
     () =>
@@ -29,4 +29,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
       </AuthProvider>
     </QueryClientProvider>
   )
+}
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  return (
+    <NextThemesProvider attribute="class" defaultTheme="system" enableSystem>
+      {children}
+    </NextThemesProvider>
+  );
 }

@@ -1,18 +1,26 @@
 import './globals.css'
-import type { Metadata } from 'next'
+import type { Metadata, Viewport } from 'next'
 import { Inter } from 'next/font/google'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider } from '@/hooks/useAuth'
 import PinGuard from '@/components/PinGuard'
+import { ThemeProvider } from "./providers"
+import GlobalEffects from '@/components/GlobalEffects' // 👈 Import the effects
 
 const inter = Inter({ subsets: ['latin'] })
 
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#050505', // Updated to match dark theme
+}
+
 export const metadata: Metadata = {
   title: 'Pino - Advanced Stock Research Platform',
-  description: 'AI-powered stock research and analysis platform for US and Indian markets',
-  keywords: ['stock research', 'financial analysis', 'AI', 'markets', 'portfolio', 'investment'],
-  authors: [{ name: 'Pino Team' }],
-  viewport: 'width=device-width, initial-scale=1',
+  description: 'AI-powered stock research and analysis platform',
+  icons: {
+    icon: '/favicon.ico',
+  },
 }
 
 export default function RootLayout({
@@ -21,41 +29,39 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className="h-full">
-      <body className={`${inter.className} h-full bg-gray-50`}>
-        {/* 1. AuthProvider wraps the app to provide user state */}
+    <html lang="en" suppressHydrationWarning>
+      {/* Updated body class:
+          - Forces dark background (#050505) to make the Stars visible.
+          - Adds global text color and selection color.
+      */}
+      <body className={`${inter.className} bg-[#050505] text-white transition-colors duration-300 min-h-screen selection:bg-indigo-500/30`}>
         <AuthProvider>
-          
-          {/* 2. PinGuard protects the view if PIN is required */}
-          <PinGuard>
-            {children}
-          </PinGuard>
+          <ThemeProvider>
+            
+            {/* 🌟 GLOBAL INTERACTIVE BACKGROUND & CURSOR 🌟 */}
+            <GlobalEffects />
 
-          {/* 3. Global Toast Notifications */}
-          <Toaster 
-            position="top-right"
-            toastOptions={{
-              duration: 4000,
-              style: {
-                background: '#363636',
-                color: '#fff',
-              },
-              success: {
-                duration: 3000,
-                iconTheme: {
-                  primary: '#22c55e',
-                  secondary: '#fff',
+            <PinGuard>
+              {children}
+            </PinGuard>
+
+            <Toaster
+              position="top-right"
+              toastOptions={{
+                style: {
+                  background: '#333',
+                  color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.1)',
                 },
-              },
-              error: {
-                duration: 5000,
-                iconTheme: {
-                  primary: '#ef4444',
-                  secondary: '#fff',
+                success: {
+                  iconTheme: {
+                    primary: '#22c55e',
+                    secondary: '#fff',
+                  },
                 },
-              },
-            }}
-          />
+              }}
+            />
+          </ThemeProvider>
         </AuthProvider>
       </body>
     </html>
