@@ -216,6 +216,16 @@ enum QueryType {
   GENERAL_QUERY
 }
 
+model CompanyAnalysis {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  symbol        String   @unique
+  data          String   // JSON stringified analysis
+  generatedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("company_analysis")
+}
+
 enum NotificationType {
   PRICE_ALERT
   NEWS_ALERT

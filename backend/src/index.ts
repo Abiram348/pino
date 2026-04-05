@@ -29,6 +29,7 @@ import marketRoutes from './routes/markets';
 import portfolioRoutes from './routes/portfolio';
 import aiRoutes from './routes/ai';
 import documentRoutes from './routes/documents';
+import analysisRoutes from './routes/analysis';
 
 // Import middleware
 import { errorHandler } from './middleware/errorHandler';
@@ -38,6 +39,7 @@ import { authenticateToken } from './middleware/auth';
 import { MarketDataService } from './services/MarketDataService';
 import { AIService } from './services/AIService';
 import { DocumentService } from './services/DocumentService';
+import { AnalysisService } from './services/AnalysisService';
 
 // Validate critical environment variables
 if (!process.env.DATABASE_URL) {
@@ -115,6 +117,7 @@ const startServer = async () => {
     const aiService = new AIService();
     const marketDataService = new MarketDataService(prisma, redisClient);
     const documentService = new DocumentService(prisma, aiService, redisClient);
+    const analysisService = new AnalysisService(prisma, aiService, marketDataService);
 
     // 4. Make services available globally
     app.locals.prisma = prisma;
@@ -122,6 +125,7 @@ const startServer = async () => {
     app.locals.marketDataService = marketDataService;
     app.locals.aiService = aiService;
     app.locals.documentService = documentService;
+    app.locals.analysisService = analysisService;
     app.locals.io = io;
 
     // 5. Register Routes
@@ -130,6 +134,7 @@ const startServer = async () => {
     app.use('/api/portfolio', authenticateToken, portfolioRoutes); // Protected
     app.use('/api/ai', authenticateToken, aiRoutes); // Protected
     app.use('/api/documents', authenticateToken, documentRoutes); // Protected
+    app.use('/api/analysis', analysisRoutes); // Public analysis endpoints
 
     // Health check
     app.get('/health', (req, res) => {
